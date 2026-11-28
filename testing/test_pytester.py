@@ -647,6 +647,46 @@ def test_run_stdin(pytester: Pytester) -> None:
     assert result.ret == 0
 
 
+def test_run_stdin_bytes_child_does_not_read(pytester: Pytester) -> None:
+    """The child exiting without reading its stdin is reported through its exit code (#15472)."""
+    result = pytester.run(
+        sys.executable,
+        "-c",
+        "raise SystemExit(7)",
+        stdin=b"x" * 2**20,
+        timeout=60,
+    )
+    assert result.ret == 7
+
+
+def test_run_stdin_bytes_timeout_while_writing(pytester: Pytester) -> None:
+    """The timeout applies while stdin is written to a child that does not read it (#15472)."""
+    with pytest.raises(pytester.TimeoutExpired):
+        pytester.run(
+            sys.executable,
+            "-c",
+            "import time; time.sleep(60)",
+            stdin=b"x" * 2**20,
+            timeout=0.5,
+        )
+
+
+def test_popen_stdin_bytes_child_does_not_read(pytester: Pytester) -> None:
+    """popen() does not raise BrokenPipeError when the child exits without reading (#15472)."""
+    proc = pytester.popen(
+        [
+            sys.executable,
+            "-c",
+            "import os, sys; sys.stdin.close(); os.close(0); raise SystemExit(7)",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        stdin=b"x" * 2**20,
+    )
+    proc.communicate()
+    assert proc.returncode == 7
+
+
 def test_popen_stdin_pipe(pytester: Pytester) -> None:
     proc = pytester.popen(
         [sys.executable, "-c", "import sys; print(sys.stdin.read())"],

@@ -1,0 +1,1 @@
+:meth:`pytest.Pytester.run` and :meth:`pytest.Pytester.popen` no longer raise :class:`BrokenPipeError` when ``stdin`` is :class:`bytes` and the command exits without reading it, and the ``timeout`` of :meth:`pytest.Pytester.run` now also covers writing ``stdin`` to a command that does not read it.

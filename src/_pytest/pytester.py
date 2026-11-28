@@ -13,6 +13,7 @@ from collections.abc import Iterable
 from collections.abc import Mapping
 from collections.abc import Sequence
 import contextlib
+import errno
 from fnmatch import fnmatch
 import gc
 import importlib
@@ -1392,7 +1393,17 @@ class Pytester:
             popen.stdin.close()
         elif isinstance(stdin, bytes):
             assert popen.stdin is not None
-            popen.stdin.write(stdin)
+            # Like Popen.communicate(), ignore a child that exits without
+            # reading its input, so its exit status can still be inspected.
+            try:
+                popen.stdin.write(stdin)
+                popen.stdin.flush()
+            except BrokenPipeError:
+                pass
+            except OSError as e:
+                # On Windows, writing to a closed pipe raises EINVAL.
+                if e.errno != errno.EINVAL:
+                    raise
 
         return popen
 
@@ -1443,31 +1454,34 @@ class Pytester:
 
         with p1.open("w", encoding="utf8") as f1, p2.open("w", encoding="utf8") as f2:
             instant = timing.Instant()
+            # Bytes input is written by communicate() below rather than by
+            # popen(), so the write is covered by the timeout and a child
+            # which exits without reading its input is not an error.
+            input_bytes = stdin if isinstance(stdin, bytes) else None
             popen = self.popen(
                 cmdargs,
-                stdin=stdin,
+                stdin=subprocess.PIPE if input_bytes is not None else stdin,
                 stdout=f1,
                 stderr=f2,
             )
-            if popen.stdin is not None:
-                popen.stdin.close()
 
-            def handle_timeout() -> None:
-                __tracebackhide__ = True
-
-                timeout_message = f"{timeout} second timeout expired running: {cmdargs}"
-
+            try:
+                if input_bytes is not None:
+                    popen.communicate(input_bytes, timeout=timeout)
+                    ret = popen.returncode
+                else:
+                    if popen.stdin is not None:
+                        popen.stdin.close()
+                    ret = popen.wait(timeout)
+            except subprocess.TimeoutExpired:
                 popen.kill()
                 popen.wait()
-                raise self.TimeoutExpired(timeout_message)
-
-            if timeout is None:
-                ret = popen.wait()
-            else:
-                try:
-                    ret = popen.wait(timeout)
-                except subprocess.TimeoutExpired:
-                    handle_timeout()
+                if popen.stdin is not None:
+                    with contextlib.suppress(OSError):
+                        popen.stdin.close()
+                raise self.TimeoutExpired(
+                    f"{timeout} second timeout expired running: {cmdargs}"
+                ) from None
             f1.flush()
             f2.flush()
 
